@@ -1,0 +1,227 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 1 / Global Safety Net: Default-deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Helpers
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedSignedIn() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedSignedIn() && (
+        request.auth.token.email == 'umushfiq89@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidLedgerMeta(data) {
+      return data.keys().hasAll([
+        'fileName',
+        'sheetName',
+        'uploadedAt',
+        'parserVersion',
+        'revisionId',
+        'sheetCount',
+        'chunkCount',
+        'totalRecords',
+        'updatedByUid',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'fileName',
+        'sheetName',
+        'financialYear',
+        'uploadedAt',
+        'parserVersion',
+        'revisionId',
+        'sheetCount',
+        'chunkCount',
+        'totalRecords',
+        'updatedByUid',
+        'updatedAt'
+      ])
+      && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 260
+      && data.sheetName is string && data.sheetName.size() >= 1 && data.sheetName.size() <= 120
+      && (!('financialYear' in data) || (data.financialYear is string && data.financialYear.size() <= 40))
+      && data.uploadedAt is string && data.uploadedAt.size() >= 10 && data.uploadedAt.size() <= 64
+      && data.parserVersion is int && data.parserVersion >= 1 && data.parserVersion <= 100
+      && data.revisionId is string && data.revisionId.size() >= 4 && data.revisionId.size() <= 64 && data.revisionId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.sheetCount is int && data.sheetCount >= 1 && data.sheetCount <= 50
+      && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 200
+      && data.totalRecords is int && data.totalRecords >= 1 && data.totalRecords <= 25000
+      && data.updatedByUid is string && data.updatedByUid == request.auth.uid && isValidId(data.updatedByUid)
+      && data.updatedAt == request.time;
+    }
+
+    function isValidLedgerChunk(data) {
+      return data.keys().hasAll([
+        'revisionId',
+        'sheetIndex',
+        'chunkIndex',
+        'sheetName',
+        'headers',
+        'profiles',
+        'updatedByUid',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'revisionId',
+        'sheetIndex',
+        'chunkIndex',
+        'sheetName',
+        'financialYear',
+        'headers',
+        'profiles',
+        'updatedByUid',
+        'updatedAt'
+      ])
+      && data.revisionId is string && data.revisionId.size() >= 4 && data.revisionId.size() <= 64 && data.revisionId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.sheetIndex is int && data.sheetIndex >= 0 && data.sheetIndex < 50
+      && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 200
+      && data.sheetName is string && data.sheetName.size() >= 1 && data.sheetName.size() <= 120
+      && (!('financialYear' in data) || (data.financialYear is string && data.financialYear.size() <= 40))
+      && data.headers is list && data.headers.size() >= 1 && data.headers.size() <= 60 && data.headers[0] is string && data.headers[0].size() <= 200
+      && data.profiles is list && data.profiles.size() >= 1 && data.profiles.size() <= 150 && data.profiles[0] is map
+      && data.updatedByUid is string && data.updatedByUid == request.auth.uid && isValidId(data.updatedByUid)
+      && data.updatedAt == request.time;
+    }
+
+    function isValidAdminUser(data, adminId) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'email', 'role', 'createdAt'])
+      && data.uid is string && data.uid == adminId && isValidId(data.uid)
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 254 && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+      && data.role == 'admin'
+      && data.createdAt == request.time;
+    }
+
+    // -------------------------------------------------------------------------
+    // Startup Connection Probe
+    // -------------------------------------------------------------------------
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // -------------------------------------------------------------------------
+    // Published GPF Ledger Metadata & Partitioned Chunks
+    // -------------------------------------------------------------------------
+    match /ledgers/{ledgerId} {
+      // Single-document lookup by known ID ('current') allowed for subscriber portal; collection listing disabled
+      allow get: if isValidId(ledgerId);
+      allow list: if false;
+
+      allow create: if isValidId(ledgerId)
+        && isAdmin()
+        && isValidLedgerMeta(incoming());
+
+      allow update: if isValidId(ledgerId)
+        && isAdmin()
+        && isValidLedgerMeta(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fileName',
+          'sheetName',
+          'financialYear',
+          'uploadedAt',
+          'parserVersion',
+          'revisionId',
+          'sheetCount',
+          'chunkCount',
+          'totalRecords',
+          'updatedByUid',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(ledgerId) && isAdmin();
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(ledgerId) && isValidId(chunkId);
+
+        // Enforce active revision filter on list queries (single request-constant parent get())
+        allow list: if isAdmin() || (
+          isValidId(ledgerId)
+          && exists(/databases/$(database)/documents/ledgers/$(ledgerId))
+          && existing().revisionId == get(/databases/$(database)/documents/ledgers/$(ledgerId)).data.revisionId
+        );
+
+        allow create: if isValidId(ledgerId)
+          && isValidId(chunkId)
+          && isAdmin()
+          && isValidLedgerChunk(incoming())
+          && (
+            exists(/databases/$(database)/documents/ledgers/$(ledgerId)) ||
+            existsAfter(/databases/$(database)/documents/ledgers/$(ledgerId))
+          );
+
+        allow update: if isValidId(ledgerId)
+          && isValidId(chunkId)
+          && isAdmin()
+          && isValidLedgerChunk(incoming())
+          && existing().revisionId == incoming().revisionId
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'sheetIndex',
+            'chunkIndex',
+            'sheetName',
+            'financialYear',
+            'headers',
+            'profiles',
+            'updatedByUid',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(ledgerId) && isValidId(chunkId) && isAdmin();
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Administrator RBAC Registry (PII-isolated)
+    // -------------------------------------------------------------------------
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(adminId)
+        && isAdmin()
+        && isValidAdminUser(incoming(), adminId);
+
+      allow update: if isValidId(adminId)
+        && isAdmin()
+        && isValidAdminUser(incoming(), adminId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
+
+      allow delete: if isValidId(adminId) && isAdmin();
+    }
+  }
+}

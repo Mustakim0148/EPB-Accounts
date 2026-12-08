@@ -1,0 +1,196 @@
+{
+  "entities": {
+    "LedgerMeta": {
+      "title": "LedgerMeta",
+      "description": "Active published GPF Excel workbook metadata and revision pointer.",
+      "type": "object",
+      "properties": {
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 260,
+          "description": "Original uploaded Excel filename."
+        },
+        "sheetName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Primary active worksheet name."
+        },
+        "financialYear": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Active financial year label (e.g. 2025-26)."
+        },
+        "uploadedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 64,
+          "description": "Client ISO timestamp when the workbook was parsed."
+        },
+        "parserVersion": {
+          "type": "number",
+          "description": "Integer parser schema version."
+        },
+        "revisionId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique revision identifier shared across metadata and active chunks."
+        },
+        "sheetCount": {
+          "type": "number",
+          "description": "Number of valid GPF worksheets in the published workbook."
+        },
+        "chunkCount": {
+          "type": "number",
+          "description": "Total chunk documents belonging to this revision."
+        },
+        "totalRecords": {
+          "type": "number",
+          "description": "Total subscriber profile rows across all sheets."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the authenticated admin who published this revision."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest publish."
+        }
+      },
+      "required": [
+        "fileName",
+        "sheetName",
+        "uploadedAt",
+        "parserVersion",
+        "revisionId",
+        "sheetCount",
+        "chunkCount",
+        "totalRecords",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "LedgerChunk": {
+      "title": "LedgerChunk",
+      "description": "Size-bounded chunk of subscriber profiles for a single worksheet in a ledger revision.",
+      "type": "object",
+      "properties": {
+        "revisionId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Revision ID matching the parent LedgerMeta revisionId."
+        },
+        "sheetIndex": {
+          "type": "number",
+          "description": "Zero-based index of the worksheet."
+        },
+        "chunkIndex": {
+          "type": "number",
+          "description": "Zero-based index of this chunk within the revision."
+        },
+        "sheetName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Worksheet tab name."
+        },
+        "financialYear": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Financial year inferred for this worksheet."
+        },
+        "headers": {
+          "type": "array",
+          "description": "Ordered column headers for this worksheet (max 60)."
+        },
+        "profiles": {
+          "type": "array",
+          "description": "Bounded slice of subscriber profile objects (1 to 150 items)."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the authenticated admin who uploaded this chunk."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the chunk was written."
+        }
+      },
+      "required": [
+        "revisionId",
+        "sheetIndex",
+        "chunkIndex",
+        "sheetName",
+        "headers",
+        "profiles",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized EPB administrator record for RBAC checks.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified administrator Google email."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Fixed admin role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/ledgers/{ledgerId}": {
+      "schema": {
+        "$ref": "#/entities/LedgerMeta"
+      },
+      "description": "Published GPF ledger metadata and active revision pointer."
+    },
+    "/ledgers/{ledgerId}/chunks/{chunkId}": {
+      "schema": {
+        "$ref": "#/entities/LedgerChunk"
+      },
+      "description": "Bounded slices of subscriber profiles partitioned below the 1 MiB document limit."
+    },
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Authorized administrator registry (PII-isolated, admin/owner readable only)."
+    }
+  }
+}
